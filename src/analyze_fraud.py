@@ -27,29 +27,34 @@ def score_transactions(transactions: pd.DataFrame, accounts: pd.DataFrame) -> pd
     return model_frame
 
 
+RISK_LABEL_ORDER = ["low", "medium", "high"]
+
+
 def summarize_results(scored: pd.DataFrame, chargebacks: pd.DataFrame) -> pd.DataFrame:
+    known_fraud = scored.merge(
+        chargebacks[["transaction_id", "loss_amount_usd"]], on="transaction_id", how="left"
+    )
+    known_fraud["is_chargeback"] = known_fraud["loss_amount_usd"].notna().astype(int)
+    known_fraud["loss_amount_usd"] = known_fraud["loss_amount_usd"].fillna(0)
+
     summary = (
-        scored.groupby("risk_label", as_index=False)
+        known_fraud.groupby("risk_label")
         .agg(
             transactions=("transaction_id", "count"),
             total_amount_usd=("amount_usd", "sum"),
             avg_amount_usd=("amount_usd", "mean"),
+            chargebacks=("is_chargeback", "sum"),
+            fraud_loss_usd=("loss_amount_usd", "sum"),
         )
-        .sort_values("risk_label")
+        # Always show every label in business order, even when a label is empty.
+        .reindex(RISK_LABEL_ORDER, fill_value=0)
+        .rename_axis("risk_label")
+        .reset_index()
     )
-
-    known_fraud = scored.merge(chargebacks[["transaction_id"]], on="transaction_id", how="left", indicator=True)
-    known_fraud["is_chargeback"] = (known_fraud["_merge"] == "both").astype(int)
-
-    fraud_by_label = (
-        known_fraud.groupby("risk_label", as_index=False)
-        .agg(
-            chargebacks=("is_chargeback", "sum")
-        )
-    )
-
-    summary = summary.merge(fraud_by_label, on="risk_label", how="left")
-    summary["chargeback_rate"] = summary["chargebacks"] / summary["transactions"]
+    summary["avg_amount_usd"] = summary["avg_amount_usd"].fillna(0)
+    summary["chargeback_rate"] = (
+        summary["chargebacks"] / summary["transactions"].where(summary["transactions"] > 0)
+    ).fillna(0)
     return summary
 
 
@@ -64,6 +69,7 @@ def main() -> None:
                 "transaction_id",
                 "account_id",
                 "amount_usd",
+                "merchant_category",
                 "device_risk_score",
                 "is_international",
                 "velocity_24h",

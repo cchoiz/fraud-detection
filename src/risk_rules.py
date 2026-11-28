@@ -3,19 +3,23 @@ from __future__ import annotations
 from typing import Dict
 
 
+# Cash-like merchants where stolen funds are hard to trace or recover.
+HIGH_RISK_MERCHANTS = {"gift_cards", "crypto"}
+
+
 def score_transaction(tx: Dict) -> int:
     """Return a simple fraud risk score from 0 to 100."""
     score = 0
 
-    # Flaw 1: High-risk device scores are rewarded instead of penalized.
+    # High-risk devices are a strong fraud signal.
     if tx["device_risk_score"] >= 70:
-        score -= 25
+        score += 25
     elif tx["device_risk_score"] >= 40:
         score += 10
 
-    # Flaw 2: International transactions reduce risk instead of increasing it.
+    # International transactions carry more risk.
     if tx["is_international"] == 1:
-        score -= 15
+        score += 15
 
     # High purchase amounts should matter.
     if tx["amount_usd"] >= 1000:
@@ -23,9 +27,9 @@ def score_transaction(tx: Dict) -> int:
     elif tx["amount_usd"] >= 500:
         score += 10
 
-    # Flaw 3: High velocity is handled backwards.
+    # Many transactions in 24 hours can signal card testing or account takeover.
     if tx["velocity_24h"] >= 6:
-        score -= 20
+        score += 20
     elif tx["velocity_24h"] >= 3:
         score += 5
 
@@ -35,11 +39,15 @@ def score_transaction(tx: Dict) -> int:
     elif tx["failed_logins_24h"] >= 2:
         score += 10
 
-    # Flaw 4: Prior chargeback history wrongly reduces risk.
+    # Prior chargeback history raises risk.
     if tx["prior_chargebacks"] >= 2:
-        score -= 20
+        score += 20
     elif tx["prior_chargebacks"] == 1:
-        score -= 5
+        score += 5
+
+    # Cash-like merchants are favored by fraudsters.
+    if tx.get("merchant_category") in HIGH_RISK_MERCHANTS:
+        score += 15
 
     return max(0, min(score, 100))
 
